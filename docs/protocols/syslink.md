@@ -209,12 +209,23 @@ STM32 using this same type with the received format.
 ### SYSLINK\_RADIO\_READY
 
 -   **Type**: 0x0B
--   **Data format**: No data
+-   **Data format**: No data, or one uint8\_t of radio bootloader lock
+    flags (STM32 → NRF51 only)
 
 Sent from STM32 to NRF51 to signal that the STM32 is ready for radio
-communication. The NRF51 responds with the same packet type as an
-acknowledgment. On boot the NRF51 delays enabling radio reception until
-either this command is received or a 3 second timeout expires.
+communication. The NRF51 responds with the same packet type, with no
+data, as an acknowledgment. On boot the NRF51 delays enabling radio
+reception until either this command is received or a 3 second timeout
+expires.
+
+An STM32 firmware that supports the radio bootloader lock puts its lock
+flags in the first data byte, with the same format as
+[SYSLINK\_SYS\_RADIO\_BL\_LOCK](#syslink_sys_radio_bl_lock). The NRF51
+applies them as if a SYSLINK\_SYS\_RADIO\_BL\_LOCK packet had been
+received. An empty SYSLINK\_RADIO\_READY comes from an STM32 firmware that
+does not know about the lock: the NRF51 then disables the lock, since
+such a firmware could only have been installed with bootloader access.
+If the radio startup gate opens on the timeout instead, the lock is kept.
 
 Power management packets
 ------------------------
@@ -396,6 +407,43 @@ Sent by the STM32 to request the NRF51 firmware version. The response
 string includes the version tag, a `*` suffix if the build was from
 modified sources, and a platform identifier in parentheses
 (e.g. `"2024.02 (cf2)"`).
+
+### SYSLINK\_SYS\_RADIO\_BL\_LOCK
+
+-   **Type**: 0x31
+-   **Data format**: One uint8\_t of flags
+
+        +----------+----------+-------------+
+        | 7 ... 2  | 1        | 0           |
+        +----------+----------+-------------+
+        | Reserved | USB_HOST | LOCK_ENABLED|
+        +----------+----------+-------------+
+
+-   **LOCK\_ENABLED**: The radio bootloader lock is enabled.
+-   **USB\_HOST**: The STM32 USB is enumerated by a host.
+
+Opt-in radio bootloader USB lock. When the lock is enabled, the NRF51
+refuses a reboot to bootloader requested over the radio (ESB or BLE)
+unless the STM32 reports that USB is enumerated by a host. Reset to
+firmware and the power commands are not affected. Independently of the
+lock, a reboot to bootloader requested over the radio is ignored until
+the radio startup gate has opened (see
+[SYSLINK\_RADIO\_READY](#syslink_radio_ready)).
+
+Sent by the STM32 to the NRF51 at startup before SYSLINK\_RADIO\_READY,
+when the flags change, and periodically (about once a second). Packets
+with a length other than 1 are ignored. The NRF51 answers with the same
+packet type and one byte of flags reflecting its resulting state.
+
+The NRF51 keeps LOCK\_ENABLED in GPREGRET bit 0x08, so it survives NRF51
+soft resets and System OFF, and is cleared on power-on reset. USB\_HOST
+is cleared whenever the STM32 is stopped.
+
+The radio bootloader RESET\_INIT reply (`0xFF 0xFE 0xFF` followed by the
+6 bytes device address) has a status byte appended after the address.
+Bit 0 of the status is set when the reboot to bootloader is currently
+refused, because the lock is enabled and USB is not connected to a host,
+or because the radio startup gate has not opened yet.
 
 Debug packets
 -------------

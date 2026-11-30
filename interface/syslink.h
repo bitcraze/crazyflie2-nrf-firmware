@@ -113,6 +113,7 @@ uint8_t syslinkGetRxCheckSum2ErrorCnt();
 #define SYSLINK_OW_WRITE      0x23
 
 #define SYSLINK_SYS_NRF_VERSION 0x30
+#define SYSLINK_SYS_RADIO_BL_LOCK 0x31
 
 #define SYSLINK_DEBUG_PROBE 0xF0
 
