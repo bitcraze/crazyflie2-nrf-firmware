@@ -104,6 +104,7 @@ SRC_FILES += $(PROJ_DIR)/ow/crcutil.c
 SRC_FILES += $(PROJ_DIR)/pm.c
 SRC_FILES += $(PROJ_DIR)/syslink.c
 SRC_FILES += $(PROJ_DIR)/syslink_radio.c
+SRC_FILES += $(PROJ_DIR)/radio_bl_lock.c
 SRC_FILES += $(PROJ_DIR)/esb.c
 SRC_FILES += $(PROJ_DIR)/main.c
 SRC_FILES += $(PROJ_DIR)/uart.c
@@ -280,6 +281,7 @@ LDFLAGS += --specs=nano.specs -lc -lnosys
 
 HOST_CC ?= cc
 HOST_TEST := $(OUTPUT_DIRECTORY)/host/issue_101_test
+HOST_TEST_RADIO_BL_LOCK := $(OUTPUT_DIRECTORY)/host/radio_bl_lock_test
 
 # Default target - first one defined
 default: $(PROGRAM) test
@@ -290,12 +292,17 @@ else
 endif
 	@echo "Built for platform $(PLATFORM)"
 
-test: $(HOST_TEST)
+test: $(HOST_TEST) $(HOST_TEST_RADIO_BL_LOCK)
 	$(HOST_TEST)
+	$(HOST_TEST_RADIO_BL_LOCK)
 
 $(HOST_TEST): test/issue_101_test.c src/ble/ble_crtpdown.c src/syslink_radio.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Iinterface $^ -o $@
+
+$(HOST_TEST_RADIO_BL_LOCK): test/radio_bl_lock_test.c src/radio_bl_lock.c interface/radio_bl_lock.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Iinterface $(filter %.c,$^) -o $@
 
 # Print all targets that can be built
 help:

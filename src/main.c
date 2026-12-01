@@ -35,6 +35,7 @@
 #include "esb.h"
 #include "syslink.h"
 #include "syslink_radio.h"
+#include "radio_bl_lock.h"
 #include "led.h"
 #include "button.h"
 #include "pm.h"
@@ -106,6 +107,11 @@ static bool debugProbeReceivedRate = false;
 static bool radioReadyCommandReceived = false;
 static uint32_t sysonTime = 0;
 
+// Radio startup gate, opens once on SYSLINK_RADIO_READY or after a timeout
+static bool radioStartupGateHandled = false;
+
+static void radioBlLockSetRetained(bool enabled);
+
 int main()
 {
   // Stop early if the platform is not supported
@@ -165,6 +171,9 @@ int main()
     NRF_POWER->GPREGRET &= ~0x20;
   }
 
+  // The radio bootloader lock survives nRF soft resets and System OFF, power-on reset clears it
+  radioBlLockInit((NRF_POWER->GPREGRET & RADIO_BL_LOCK_GPREGRET_BIT) != 0);
+
   pmInit();
 
   if ((NRF_POWER->GPREGRET&0x01) == 0) {
@@ -202,7 +211,6 @@ void mainloop()
   static bool p2p;
 
   // Radio startup gate - wait for syslink command or timeout
-  static bool radioStartupGateHandled = false;
   static uint32_t startupTime = 0;
 
   while(1)
@@ -454,6 +462,17 @@ static void handleSyslinkEvents(bool slReceived)
         slTxPacket.length = len;
         syslinkSend(&slTxPacket);
       } break;
+      case SYSLINK_SYS_RADIO_BL_LOCK:
+        if (slRxPacket.length == 1) {
+          uint8_t flags = radioBlLockSetFlags(slRxPacket.data[0]);
+          radioBlLockSetRetained(radioBlLockIsEnabled());
+
+          slTxPacket.type = SYSLINK_SYS_RADIO_BL_LOCK;
+          slTxPacket.data[0] = flags;
+          slTxPacket.length = 1;
+          syslinkSend(&slTxPacket);
+        }
+        break;
       case SYSLINK_PM_BATTERY_AUTOUPDATE:
         syslinkEnableBatteryMessages();
         break;
@@ -468,6 +487,9 @@ static void handleSyslinkEvents(bool slReceived)
         break;
       case SYSLINK_RADIO_READY:
         radioReadyCommandReceived = true;
+        // Carries the lock flags, empty from a lock-unaware STM32 firmware
+        radioBlLockRadioReady((const uint8_t *)slRxPacket.data, slRxPacket.length);
+        radioBlLockSetRetained(radioBlLockIsEnabled());
         // Send ACK back to STM32
         slTxPacket.type = SYSLINK_RADIO_READY;
         slTxPacket.length = 0;
@@ -625,7 +647,10 @@ static void handleBootloaderCmd(struct esbPacket_s *packet)
 
       memcpy(&(txpk.data[3]), (uint32_t*)NRF_FICR->DEVICEADDR, 6);
 
-      txpk.size = 9;
+      // Status byte, appended after the address for backward compatibility
+      txpk.data[9] = radioBlLockStatus(radioStartupGateHandled);
+
+      txpk.size = 10;
 #ifdef BLE
       if (bleEnabled) {
         ble_send_packet(&txpk);
@@ -641,6 +666,11 @@ static void handleBootloaderCmd(struct esbPacket_s *packet)
       break;
     case BOOTLOADER_CMD_RESET:
       if (resetInit && (packet->size == 4)) {
+        if ((packet->data[3] == 0) && !radioBlLockBootloaderAllowed(radioStartupGateHandled)) {
+          // Reboot to bootloader refused: the radio startup gate is not open
+          // yet, or the lock is enabled and USB is not connected to a host.
+          break;
+        }
         msDelay(100);
         if (packet->data[3] == 0) {
           NRF_POWER->GPREGRET |= 0x40;
@@ -700,6 +730,32 @@ static void handleBootloaderCmd(struct esbPacket_s *packet)
       break;
     default:
       break;
+  }
+}
+
+// Mirror the lock enabled flag in GPREGRET so that it survives nRF soft resets and System OFF
+static void radioBlLockSetRetained(bool enabled)
+{
+  // The STM32 resends its flags periodically, only write on change
+  if (((NRF_POWER->GPREGRET & RADIO_BL_LOCK_GPREGRET_BIT) != 0) == enabled) {
+    return;
+  }
+
+#ifdef BLE
+  if (bleEnabled) {
+    // POWER is restricted while the SoftDevice is enabled
+    if (enabled) {
+      sd_power_gpregret_set(RADIO_BL_LOCK_GPREGRET_BIT);
+    } else {
+      sd_power_gpregret_clr(RADIO_BL_LOCK_GPREGRET_BIT);
+    }
+    return;
+  }
+#endif
+  if (enabled) {
+    NRF_POWER->GPREGRET |= RADIO_BL_LOCK_GPREGRET_BIT;
+  } else {
+    NRF_POWER->GPREGRET &= ~RADIO_BL_LOCK_GPREGRET_BIT;
   }
 }
 

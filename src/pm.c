@@ -35,6 +35,7 @@
 #include "systick.h"
 #include "uart.h"
 #include "platform.h"
+#include "radio_bl_lock.h"
 
 /**
  * The max and min temp to charge. Since we are using nrf inbuilt temp sensor and
@@ -387,6 +388,9 @@ static void pmRunSystem(bool enable)
 
     //Hold reset
     nrf_gpio_pin_clear(STM_NRST_PIN);
+
+    // The STM32 is stopped, its USB enumeration is lost
+    radioBlLockStmPowerLost();
   }
 }
 
